@@ -21,7 +21,7 @@ class QNXHWDef(hwdef.HWDef):
     configuration, where Linux has /dev/spidev<bus>.<subdev>:
 
     QNX_SPIDEV name bus subdev node mode bits_per_word cs_pin lowspeed highspeed
-    QNX_SPIDEV "icm42688" 0 0 "/dev/io-spi/spi0/imu1" SPI_MODE_3 8 SPI_CS_KERNEL 1*MHZ 10*MHZ
+    QNX_SPIDEV "icm40609" 0 0 "/dev/io-spi/spi0/imu1" SPI_MODE_3 8 SPI_CS_KERNEL 1*MHZ 10*MHZ
     '''
 
     def __init__(self, **kwargs):

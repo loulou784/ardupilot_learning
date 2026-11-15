@@ -1,5 +1,8 @@
-# hwdef for IcePilot: a Raspberry Pi 4 running QNX SDP 8, with the
-# IcePilot HAT (iCE40UP5K FPGA for PWM, RC input and I/O)
+# hwdef for IcePilot rev A: a Raspberry Pi 4 running QNX SDP 8, with the
+# IcePilot HAT (iCE5LP4K FPGA for servo outputs, RC input, safety switch,
+# buzzer and LED).  The pin and device map is the HAT's hardware interface
+# document; the schematic in github.com/loulou784/IcePilot is the source
+# of truth.  Sensor rotations are not known until the PCB is laid out
 
 env TOOLCHAIN ntoaarch64
 
@@ -7,34 +10,85 @@ env TOOLCHAIN ntoaarch64
 define CONFIG_HAL_BOARD_SUBTYPE HAL_BOARD_SUBTYPE_QNX_ICEPILOT
 
 # GPIO through rpi_gpio.  ArduPilot may use only the pins that are GPIO
-# in the IcePilot layout: GPIO6 (FPGA CRESET_B), GPIO16 (flash CS),
-# GPIO17 (FPGA CDONE), GPIO24 (CAN INT), GPIO25 (FPGA IRQ) and GPIO26
-# (spare); the others carry the buses and serial ports
+# in the IcePilot layout: GPIO6 (FPGA_CRESET, CRESET_B, active low),
+# GPIO16 (FLASH_CS_PI, FPGA flash CS#), GPIO17 (FPGA_CDONE),
+# GPIO24 (CAN_INT, active low), GPIO25 (FPGA_IRQ, active high) and
+# GPIO26 (GPS_PPS of the on-board GNSS); the others carry the buses and
+# serial ports
 define HAL_QNX_GPIO_RPI_ENABLED 1
 define HAL_QNX_GPIO_PIN_MASK ((1U << 6) | (1U << 16) | (1U << 17) | (1U << 24) | (1U << 25) | (1U << 26))
 
+# time pulse of the on-board u-blox CAM-M8Q.  The u-blox driver sets the
+# module's time pulse so that the falling edge marks the second, and
+# attaches its interrupt to that edge
+define HAL_GPIO_PPS 26
+
 # I2C buses, as the IcePilot boot image starts them, at 400 kHz:
-# I2C1 (GPIO2/3) on the HAT, with the barometer; I2C6 (GPIO22/23) to the
-# external connector, eg. for a GPS compass
+# I2C1 (GPIO2/3): BMP581 barometer only.
+# I2C6 (GPIO22/23): MMC5983MA compass and ADS1115 ADC on the HAT, and the
+# external I2C port and the GPS1 port's I2C pins, so it is the external
+# bus.  The on-board devices on it are declared below, not probed
 define HAL_QNX_I2C_BUS_MASK ((1U << 1) | (1U << 6))
 define HAL_QNX_I2C_INTERNAL_BUS_MASK (1U << 1)
 define HAL_QNX_I2C_EXTERNAL_BUS_MASK (1U << 6)
 
-# SPI devices, on the io-spi nodes of the boot image's spi-icepilot.conf:
-#          name       bus subdev node                     mode       bits cs_pin        lowspeed highspeed
-QNX_SPIDEV "icm42688" 0   0      "/dev/io-spi/spi0/imu1"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
-QNX_SPIDEV "imu2"     0   1      "/dev/io-spi/spi0/imu2"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
+# SPI devices, on the io-spi nodes of the boot image's spi-icepilot.conf.
+# SPI0 (GPIO7-11), on the filtered +3V3_SENS rail: the two IMUs.
+# SPI6 (GPIO18-21, 27): the FPGA's runtime SPI slave (no driver yet, 3.5)
+# and the MCP2518FD CAN FD controller (no driver yet; 40 MHz crystal, so
+# up to 17 MHz).  The FPGA configuration flash, on SPI6 with GPIO16 as
+# its chip select, is used only by the boot image's reflash tool, while
+# FPGA_CRESET holds the FPGA in reset, so it is not listed here
+#          name        bus subdev node                     mode       bits cs_pin        lowspeed highspeed
+QNX_SPIDEV "icm40609"  0   0      "/dev/io-spi/spi0/imu1"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
+QNX_SPIDEV "bmi270"    0   1      "/dev/io-spi/spi0/imu2"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
+QNX_SPIDEV "fpga"      6   0      "/dev/io-spi/spi6/fpga"  SPI_MODE_0 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
+QNX_SPIDEV "mcp2518fd" 6   1      "/dev/io-spi/spi6/can"   SPI_MODE_0 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
 
-# IMU1: ICM-42688-P on SPI0 CE0.  IMU2, on SPI0 CE1, is probed as an
-# InvenSense v3 device too, which covers the ICM-42xxx and ICM-45xxx
-# families; a different chip there is simply not found.  Rotations are
-# to be set once the HAT layout is fixed (3.10)
-IMU Invensensev3 SPI:icm42688 ROTATION_NONE
-IMU Invensensev3 SPI:imu2 ROTATION_NONE
+# IMU1: TDK ICM-40609-D on SPI0 CE0 (InvenSense v3 driver).
+# IMU2: Bosch BMI270 on SPI0 CE1; the driver loads its configuration
+# file at start.  Both are read through their FIFO: the INT1 pins only
+# go to test pads
+IMU Invensensev3 SPI:icm40609 ROTATION_NONE
+IMU BMI270 SPI:bmi270 ROTATION_NONE
 
-# barometer: BMP390 on I2C1, at either of its addresses
-BARO BMP388 I2C:1:0x76
-BARO BMP388 I2C:1:0x77
+# barometer: Bosch BMP581 on I2C1, CSB and SDO high, so I2C at 0x47
+BARO BMP581 I2C:1:0x47
 
-# external compasses, eg. on a GPS, on the external bus
-define AP_COMPASS_PROBING_ENABLED 1
+# compasses.  Listed rather than probed with AP_COMPASS_PROBING_ENABLED:
+# probing runs before these lines, and would find the on-board
+# MMC5983MA on I2C6, the external bus, and mark it external.  It is
+# listed first, so that the external probes skip its address.  An
+# external compass at 0x30 (another MMC5983MA, or an MMC3416) cannot be
+# used next to it
+COMPASS MMC5XX3  I2C:6:0x30              false ROTATION_NONE
+# compasses of GPS modules on the GPS1 port or the external I2C port
+COMPASS IST8310  I2C:ALL_EXTERNAL:0x0E   true  ROTATION_ROLL_180_YAW_90
+COMPASS QMC5883L I2C:ALL_EXTERNAL:0x0D   true  ROTATION_NONE
+COMPASS QMC5883P I2C:ALL_EXTERNAL:0x2C   true  ROTATION_NONE
+COMPASS RM3100   I2C:ALL_EXTERNAL:0x20   true  ROTATION_NONE
+COMPASS RM3100   I2C:ALL_EXTERNAL:0x21   true  ROTATION_NONE
+COMPASS RM3100   I2C:ALL_EXTERNAL:0x22   true  ROTATION_NONE
+COMPASS RM3100   I2C:ALL_EXTERNAL:0x23   true  ROTATION_NONE
+COMPASS HMC5843  I2C:ALL_EXTERNAL:0x1E   true  ROTATION_ROLL_180
+
+# ADC: TI ADS1115 on I2C6, ADDR to GND, so 0x48, read through
+# AP_ADC_ADS1115 at its +-4.096 V range, as on the Linux boards with one.
+# Its ArduPilot pins 2 to 5 are AIN0 to AIN3, each against GND
+# (pins 0 and 1 are differential inputs, not wired for that here):
+#   pin 2  AIN0  POWER port voltage pin, through 1k, no divider
+#   pin 3  AIN1  POWER port current pin, through 1k, no divider
+#   pin 4  AIN2  +5V board rail, 10k/10k divider: times 2
+#   pin 5  AIN3  VIN_SERVO servo rail, 10k/10k divider: times 2
+define HAL_QNX_ANALOGIN_ADS1115_ENABLED 1
+define ADS1115_I2C_BUS 6
+define ADS1115_I2C_ADDR 0x48
+
+# battery monitor on the POWER port, which has the Cube's analog pinout:
+# analog voltage and current, with the Cube's default power module
+# scaling (BATT_VOLT_MULT, BATT_AMP_PERVLT)
+define HAL_BATT_MONITOR_DEFAULT 4
+define HAL_BATT_VOLT_PIN 2
+define HAL_BATT_CURR_PIN 3
+define HAL_BATT_VOLT_SCALE 10.1
+define HAL_BATT_CURR_SCALE 17.0
