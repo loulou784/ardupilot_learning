@@ -2,13 +2,13 @@
 
 This branch ports ArduPilot to QNX SDP 8.0 on AArch64, and benchmarks it
 against the regular Linux build of ArduPilot. The target board is
-IcePilot: a Raspberry Pi 4 with an iCE40UP5K I/O FPGA.
+IcePilot: a Raspberry Pi 4 with an iCE5LP4K (iCE40 Ultra) I/O FPGA.
 
 For general ArduPilot documentation, see the
 [upstream README](https://github.com/ArduPilot/ardupilot/blob/master/README.md)
 and [ardupilot.org](https://ardupilot.org).
 
-**Last updated:** 2026-11-09. Update the tables in a `README.md:` commit
+**Last updated:** 2026-11-15. Update the tables in a `README.md:` commit
 at the end of each step.
 
 ## Approach
@@ -90,7 +90,7 @@ optimizations, each behind a build option and measured in table 4.
 | 2.12 | GPIO                                 | Partial     | `GPIO_RPI`, as on Linux, through the `rpi_gpio` resource manager of the QNX Raspberry Pi images: about 5 µs per operation. Unlike Linux, pin interrupts work: `rpi_gpio` sends a pulse on each edge. A board lists the pins ArduPilot may use (`HAL_QNX_GPIO_PIN_MASK`), so that a parameter cannot take over a bus pin. Tested on the Raspberry Pi 4 with `examples/GPIOTest` on GPIO26: writes and toggles behave; 200 edges with interrupts on both edges, none missed, all with the right level, 11.5 µs after the write on average; none after detaching. To do: test with devices |
 | 2.13 | RCInput                              | Partial     | Through `AP_RCProtocol`, as on ChibiOS: a receiver on a serial port set to RCIN (`SERIALn_PROTOCOL 23`), eg. CRSF or ELRS, SBUS through an inverter, DSM, SRXL. With no receiver there are no channels, so the RC failsafe works. Tested on the Raspberry Pi 4 without a receiver, and with simulation on hardware (2.24). To do: test with a receiver. IcePilot's RC input pin, through the FPGA: 3.8 |
 | 2.14 | RCOutput                             | Stub        | IcePilot drives outputs through the FPGA, see 3.7 |
-| 2.15 | AnalogIn                             | Stub        |       |
+| 2.15 | AnalogIn                             | Partial     | Ported from `AP_HAL_Linux`: `AnalogIn_ADS1115`, for a board with an ADS1115 ADC (`HAL_QNX_ANALOGIN_ADS1115_ENABLED`), on the bus and at the address its hwdef gives (`ADS1115_I2C_BUS`, `ADS1115_I2C_ADDR`, Linux's bus 1 and 0x48 by default). Otherwise the stub. To do: test with an ADS1115 |
 | 2.16 | DSP (gyro FFT)                       | Stub        | Returns no results |
 | 2.17 | CAN                                  | Not planned | Disabled for QNX |
 | 2.18 | WSPI, Flash, OpticalFlow             | Not planned | Not used on this platform |
@@ -106,17 +106,17 @@ optimizations, each behind a build option and measured in table 4.
 | #    | Item                                                     | Status      | Notes |
 |------|----------------------------------------------------------|-------------|-------|
 | 3.1  | waf `icepilot` board and `HAL_BOARD_SUBTYPE_QNX_ICEPILOT` | Done        | `libraries/AP_HAL_QNX/hwdef/icepilot/hwdef.dat`, which sets the subtype |
-| 3.2  | `arducopter` builds                                      | Done        | QNX AArch64 executable, about 4.2 MB with debug information and scripting |
+| 3.2  | `ardurover` and `arducopter` build                       | Done        | QNX AArch64 executables, about 4.0 MB (`ardurover`, the IcePilot vehicle) and 4.4 MB (`arducopter`) with debug information and scripting |
 | 3.3  | Runs on the QNX AArch64 QEMU VM                          | Partial     | Starts its threads, then stops at the missing-barometer error (sensors: 3.9). The same on a Raspberry Pi 4 with the QNX 8.0 quick start image, run as an ordinary user, with the Linux `SCHED_FIFO` priorities: main 12, timer 15, UART 14, RC input 13, IO 10. Since 2.8 the error is shown on the console and sent over MAVLink |
 | 3.4  | QNX image for the Raspberry Pi 4                         | Partial     | The IcePilot boot image is built, outside this repository, from the QNX 8.0 quick start image, with the IcePilot pin layout. It also replaces the board's SPI and I2C drivers with fixed builds from the BSP sources: both started a transfer, then waited for the interrupt thread's signal without checking whether it had come already, so a signal sent first was lost. With the stock `spi-bcm2711`, nearly every exchange of up to 64 bytes failed with `ETIMEDOUT` after 1 ms; the I2C driver had the same race, which shows under load. The SPI driver also kept the bus clock of the last device configured, and its timeout grew with the square of the length. To do: install the rebuilt image; until then, the fixed drivers are started by hand |
-| 3.5  | FPGA register and protocol specification                 | Not started | Needed before 3.6 to 3.8 |
-| 3.6  | FPGA bitstream loading                                   | Not started |       |
-| 3.7  | Servo and motor outputs through the FPGA                 | Not started |       |
-| 3.8  | RC input through the FPGA                                | Not started |       |
-| 3.9  | Sensors (IMU, barometer, compass)                        | Partial     | Declared in the hwdef, from the IcePilot pin layout: ICM-42688-P on SPI0 CE0, a second InvenSense v3 IMU on SPI0 CE1, the BMP390 barometer on I2C1, compasses probed on I2C6. To do: test with the sensors, and set their rotations |
-| 3.10 | Board configuration (buses, devices, pin map)            | Partial     | In `libraries/AP_HAL_QNX/hwdef/icepilot/hwdef.dat`, as for Linux boards such as `navio2`: I2C buses (I2C1 internal, I2C6 external), SPI devices on the io-spi nodes of the boot image, and the six pins ArduPilot may use as GPIO. To do: sensor rotations, FPGA, CAN and the FPGA flash |
-| 3.11 | Power monitoring and analog inputs                       | Not started |       |
-| 3.12 | LEDs, buzzer and safety switch (if fitted)               | Not started |       |
+| 3.5  | FPGA register and protocol specification                 | Not started | Needed before 3.6 to 3.8 and 3.12. Rev A wiring: the FPGA is an SPI slave on SPI6 CE0 (GPIO18, mode 0, up to 10 MHz, `fpga` in the hwdef) and raises `FPGA_IRQ` (GPIO25, active high) for RC frames and capture events. Byte-oriented registers: ID and version, per-channel mode and pulse (or DShot value), capture timestamps, GPIO, RC input, safety, LED, buzzer, RGB, and a watchdog that drops `SERVO_OE` if ArduPilot stops writing |
+| 3.6  | FPGA bitstream loading                                   | Not started | In the boot image, before ArduPilot starts: SPI6 pins and GPIO16 (flash CS) as inputs, `FPGA_CRESET` (GPIO6) low for at least 1 ms, then wait for `FPGA_CDONE` (GPIO17), and retry once. Reflash: hold GPIO6 low and program the MX25L3233F on SPI6 with GPIO16 as its chip select |
+| 3.7  | Servo and motor outputs through the FPGA                 | Not started | 16 channels through the FPGA, each PWM, OneShot, DShot, input capture or GPIO: `SERVO1` to `SERVO16`, and GPIO pins 50 to 65 as the Cube's AUX pins. Outputs stay off (`SERVO_OE` low) until the FPGA has valid outputs. Output level 3.3 V or 5 V per bank of 8, by solder jumper, so no `BRD_PWM_VOLT_SEL`. Check DShot600 edges with a scope |
+| 3.8  | RC input through the FPGA                                | Not started | RC input pin through the FPGA: SBUS (inverted in the FPGA), PPM and CRSF without telemetry, decoded in the FPGA or passed to `AP_RCProtocol` as pulse timings |
+| 3.9  | Sensors (IMU, barometer, compass)                        | Partial     | Rev A sensors, in the hwdef: ICM-40609-D on SPI0 CE0 (`Invensensev3`), BMI270 on SPI0 CE1, BMP581 barometer on I2C1 at 0x47, MMC5983MA compass on I2C6 at 0x30, u-blox CAM-M8Q GNSS on `/dev/ser5` with its time pulse on GPIO26 (`HAL_GPIO_PPS`). I2C6 is also the external bus, so the compasses are listed, the on-board one first, rather than probed. To do: test with the sensors, and set their rotations once the PCB is laid out |
+| 3.10 | Board configuration (buses, devices, pin map)            | Partial     | In `libraries/AP_HAL_QNX/hwdef/icepilot/hwdef.dat`, as for Linux boards such as `navio2`, from the rev A hardware interface: I2C buses (I2C1 internal, I2C6 external), SPI devices on the io-spi nodes of the boot image (the two IMUs, the FPGA and the MCP2518FD), and the six pins ArduPilot may use as GPIO. Serial ports as on the Cube, given on the command line: see the board's `README.md`. To do: sensor rotations, and CAN (no QNX driver for the MCP2518FD) |
+| 3.11 | Power monitoring and analog inputs                       | Partial     | ADS1115 on I2C6 at 0x48 (2.15): ArduPilot pins 2 and 3 are the POWER port's voltage and current pins, 4 and 5 the `+5V` and servo rails, each through a 10k/10k divider. The battery monitor defaults to analog on the POWER port (`BATT_MONITOR` 4), with the Cube's scaling. To do: test on hardware |
+| 3.12 | LEDs, buzzer and safety switch                           | Not started | Through the FPGA (3.5): safety switch (active high, debounced in the FPGA) and LED, a 4 kHz magnetic buzzer for `ToneAlarm` (never left on), and the RGB status LED on the FPGA's current sinks as a `Notify` backend |
 | 3.13 | Start at boot (QNX SLM) as a non-root user               | Not started | With restart on failure (SLM or the High Availability Manager). The image must create `/var/lib/ardupilot`, owned by that user, and start ArduPilot with the `high_resolution_timer` ability (2.19). For CPU affinity to a set of CPUs other than one or all, startup must define it as a cluster, eg. `-c pair:0xc`. Measure restart time in table 4 |
 | 3.14 | Bench tests (outputs, failsafes, timing jitter)          | Not started | Required before the first flight |
 | 3.15 | First flight                                             | Not started |       |
