@@ -2,6 +2,12 @@
 
 #include "AP_HAL_QNX.h"
 
+// a board with an ADS1115 ADC on I2C reads its analog inputs through
+// AnalogIn_ADS1115, as Linux boards such as Navio do
+#ifndef HAL_QNX_ANALOGIN_ADS1115_ENABLED
+#define HAL_QNX_ANALOGIN_ADS1115_ENABLED 0
+#endif
+
 class QNX::AnalogSource : public AP_HAL::AnalogSource {
 public:
     AnalogSource(float v);

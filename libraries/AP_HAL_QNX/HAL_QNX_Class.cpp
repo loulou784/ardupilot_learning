@@ -46,7 +46,11 @@ static UARTDriver* serialDrivers[] = {
 static I2CDeviceManager i2cDeviceManager;
 static SPIDeviceManager spiDeviceManager;
 static WSPIDeviceManager wspiDeviceManager;
+#if HAL_QNX_ANALOGIN_ADS1115_ENABLED
+static AnalogIn_ADS1115 analogIn;
+#else
 static AnalogIn analogIn;
+#endif
 static Storage storageDriver;
 #if HAL_QNX_GPIO_RPI_ENABLED
 static GPIO_RPI gpioDriver;
