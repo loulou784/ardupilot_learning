@@ -7,6 +7,20 @@
 #include "SerialDevice.h"
 #include "Semaphores.h"
 
+/*
+  QNX optimization: a UDP link sends as many whole MAVLink frames as fit
+  in one datagram of up to AP_HAL_QNX_UDP_MAX_DATAGRAM bytes, instead of
+  one frame per datagram. 0 builds the Linux behaviour
+ */
+#ifndef AP_HAL_QNX_UDP_BATCH_ENABLED
+#define AP_HAL_QNX_UDP_BATCH_ENABLED 1
+#endif
+
+// fits in one Ethernet or Wi-Fi frame (1500 bytes), with room for tunnels
+#ifndef AP_HAL_QNX_UDP_MAX_DATAGRAM
+#define AP_HAL_QNX_UDP_MAX_DATAGRAM 1400
+#endif
+
 namespace QNX {
 
 class UARTDriver : public AP_HAL::UARTDriver {

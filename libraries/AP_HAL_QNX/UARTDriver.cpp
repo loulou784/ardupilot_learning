@@ -32,6 +32,31 @@ extern const AP_HAL::HAL& hal;
 
 using namespace QNX;
 
+#if HAL_GCS_ENABLED && AP_HAL_QNX_UDP_BATCH_ENABLED
+/*
+  length of the whole MAVLink frame at the start of buf, or 0 if buf
+  does not start with a complete MAVLink frame
+ */
+static uint16_t mavlink_frame_length(const uint8_t *buf, uint16_t n)
+{
+    if (n < 8) {
+        return 0;
+    }
+    uint16_t len;
+    if (buf[0] == MAVLINK_STX_MAVLINK1) {
+        len = 8 + buf[1];
+    } else if (buf[0] == MAVLINK_STX && n >= 12) {
+        len = 12 + buf[1];
+        if (buf[2] & MAVLINK_IFLAG_SIGNED) {
+            len += MAVLINK_SIGNATURE_BLOCK_LEN;
+        }
+    } else {
+        return 0;
+    }
+    return len <= n ? len : 0;
+}
+#endif
+
 UARTDriver::UARTDriver(bool default_console) :
     _device{new ConsoleDevice()}
 {
@@ -346,9 +371,28 @@ bool UARTDriver::_write_pending_bytes(void)
         int ret;
 
         if (_packetise) {
+#if HAL_GCS_ENABLED && AP_HAL_QNX_UDP_BATCH_ENABLED
+            /*
+              QNX optimization: as many whole MAVLink frames as fit in
+              one datagram. Linux sends one frame per datagram, at
+              most 10 per UART tick (1000 per second), and a link that
+              asks for more fills the 32 kB transmit buffer: everything
+              on it is then about a second late
+             */
+            uint8_t tmpbuf[AP_HAL_QNX_UDP_MAX_DATAGRAM];
+            const uint16_t avail = MIN(available_bytes, sizeof(tmpbuf));
+            _writebuf.peekbytes(tmpbuf, avail);
+            if (n <= avail && mavlink_frame_length(tmpbuf, n) == n) {
+                uint16_t len;
+                while ((len = mavlink_frame_length(&tmpbuf[n], avail - n)) != 0) {
+                    n += len;
+                }
+            }
+#else
             // keep as a single UDP packet
             uint8_t tmpbuf[n];
             _writebuf.peekbytes(tmpbuf, n);
+#endif
             ret = _write_fd(tmpbuf, n);
             if (ret > 0)
                 _writebuf.advance(ret);
