@@ -4,6 +4,7 @@
 #include <AP_HAL/AP_HAL.h>
 
 #include "Heat.h"
+#include "IcePilotFPGA.h"
 #include "Semaphores.h"
 
 /*
@@ -80,6 +81,17 @@ public:
 
     // fills data with random values of requested size
     bool get_random_vals(uint8_t* data, size_t size) override;
+
+#if HAL_QNX_ICEPILOT_FPGA_ENABLED
+    /*
+      IcePilot: the safety switch (RCOutput), and the buzzer, a magnetic
+      buzzer driven by the FPGA with a square wave, for AP_Notify's
+      ToneAlarm.  The volume can only turn it on or off
+     */
+    enum safety_state safety_switch_state(void) override;
+    bool toneAlarm_init(uint8_t types) override;
+    void toneAlarm_set_buzzer_tone(float frequency, float volume, uint32_t duration_ms) override;
+#endif
 
 private:
     int saved_argc;

@@ -7,6 +7,7 @@
 #include "PulseTimer.h"
 #include "Semaphores.h"
 #include "Thread.h"
+#include "UARTDriver.h"
 
 #define QNX_SCHEDULER_MAX_TIMER_PROCS 10
 #define QNX_SCHEDULER_MAX_TIMESLICED_PROCS 10
@@ -48,6 +49,10 @@ public:
 
     void microsleep(uint32_t usec);
 
+    // from any thread: bytes were written to a UART, so the UART thread
+    // should send them soon (AP_HAL_QNX_UART_EVENTS_ENABLED)
+    void wake_uart_thread();
+
     void teardown();
 
     /*
@@ -76,6 +81,28 @@ private:
         Scheduler &_sched;
     };
 
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    /*
+      The UART thread: a pass every 10 ms, as on Linux, and more when
+      bytes are written or input arrives (AP_HAL_QNX_UART_EVENTS_ENABLED)
+     */
+    class UARTThread : public SchedulerThread {
+    public:
+        using SchedulerThread::SchedulerThread;
+
+        bool stop() override;
+        void wake_tx();
+
+    protected:
+        bool _run() override;
+
+    private:
+        PulseTimer _timer;
+        bool _open;
+        bool _tx_wake_pending;
+    };
+#endif
+
     void     init_realtime();
 
     void     init_cpu_affinity();
@@ -103,7 +130,11 @@ private:
     SchedulerThread _timer_thread{FUNCTOR_BIND_MEMBER(&Scheduler::_timer_task, void), *this};
     SchedulerThread _io_thread{FUNCTOR_BIND_MEMBER(&Scheduler::_io_task, void), *this};
     SchedulerThread _rcin_thread{FUNCTOR_BIND_MEMBER(&Scheduler::_rcin_task, void), *this};
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    UARTThread _uart_thread{FUNCTOR_BIND_MEMBER(&Scheduler::_uart_task, void), *this};
+#else
     SchedulerThread _uart_thread{FUNCTOR_BIND_MEMBER(&Scheduler::_uart_task, void), *this};
+#endif
 
     void _timer_task();
     void _io_task();

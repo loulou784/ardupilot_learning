@@ -70,7 +70,31 @@ void AnalogIn_ADS1115::init()
 {
     _adc->init();
 
+#ifdef HAL_QNX_ADS1115_BOARD_VOLTAGE_PIN
+    _board_voltage_source = (AnalogSource_ADS1115 *)channel(HAL_QNX_ADS1115_BOARD_VOLTAGE_PIN);
+#endif
+#ifdef HAL_QNX_ADS1115_SERVORAIL_PIN
+    _servorail_source = (AnalogSource_ADS1115 *)channel(HAL_QNX_ADS1115_SERVORAIL_PIN);
+#endif
+
     hal.scheduler->register_timer_process(FUNCTOR_BIND_MEMBER(&AnalogIn_ADS1115::_update, void));
+}
+
+float AnalogIn_ADS1115::board_voltage()
+{
+    // 5 V until the pin has been read (or without one), as before
+    if (_board_voltage_source == nullptr || _board_voltage_source->_value <= 0) {
+        return 5.0f;
+    }
+    return _board_voltage_source->_value * HAL_QNX_ADS1115_BOARD_VOLTAGE_SCALE;
+}
+
+float AnalogIn_ADS1115::servorail_voltage()
+{
+    if (_servorail_source == nullptr) {
+        return 0;
+    }
+    return _servorail_source->_value * HAL_QNX_ADS1115_SERVORAIL_SCALE;
 }
 
 void AnalogIn_ADS1115::_update()

@@ -1,8 +1,9 @@
 # hwdef for IcePilot rev A: a Raspberry Pi 4 running QNX SDP 8, with the
 # IcePilot HAT (iCE5LP4K FPGA for servo outputs, RC input, safety switch,
-# buzzer and LED).  The pin and device map is the HAT's hardware interface
-# document; the schematic in github.com/loulou784/IcePilot is the source
-# of truth.  Sensor rotations are not known until the PCB is laid out
+# buzzer and LED).  The pin and device map follows the final rev A
+# schematic (2026-11-22, boards ordered), in the KiCad project of
+# github.com/loulou784/IcePilot, which is the source of truth.  Sensor
+# rotations are ROTATION_NONE until checked on an assembled board
 
 env TOOLCHAIN ntoaarch64
 
@@ -18,9 +19,9 @@ define CONFIG_HAL_BOARD_SUBTYPE HAL_BOARD_SUBTYPE_QNX_ICEPILOT
 define HAL_QNX_GPIO_RPI_ENABLED 1
 define HAL_QNX_GPIO_PIN_MASK ((1U << 6) | (1U << 16) | (1U << 17) | (1U << 24) | (1U << 25) | (1U << 26))
 
-# time pulse of the on-board u-blox CAM-M8Q.  The u-blox driver sets the
-# module's time pulse so that the falling edge marks the second, and
-# attaches its interrupt to that edge
+# time pulse of the on-board u-blox CAM-M8Q.  The module's default marks
+# the second with the rising edge; the u-blox driver sets its time pulse
+# so that the falling edge does, and attaches its interrupt to that edge
 define HAL_GPIO_PPS 26
 
 # I2C buses, as the IcePilot boot image starts them, at 400 kHz:
@@ -34,7 +35,8 @@ define HAL_QNX_I2C_EXTERNAL_BUS_MASK (1U << 6)
 
 # SPI devices, on the io-spi nodes of the boot image's spi-icepilot.conf.
 # SPI0 (GPIO7-11), on the filtered +3V3_SENS rail: the two IMUs.
-# SPI6 (GPIO18-21, 27): the FPGA's runtime SPI slave (no driver yet, 3.5)
+# SPI6 (GPIO18-21, 27): the FPGA's runtime SPI slave (no driver yet, 3.5;
+# its protocol allows up to 8 MHz: 7812 kHz gives the BCM2711 divider 64, 7.8125 MHz)
 # and the MCP2518FD CAN FD controller (no driver yet; 40 MHz crystal, so
 # up to 17 MHz).  The FPGA configuration flash, on SPI6 with GPIO16 as
 # its chip select, is used only by the boot image's reflash tool, while
@@ -42,7 +44,7 @@ define HAL_QNX_I2C_EXTERNAL_BUS_MASK (1U << 6)
 #          name        bus subdev node                     mode       bits cs_pin        lowspeed highspeed
 QNX_SPIDEV "icm40609"  0   0      "/dev/io-spi/spi0/imu1"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
 QNX_SPIDEV "bmi270"    0   1      "/dev/io-spi/spi0/imu2"  SPI_MODE_3 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
-QNX_SPIDEV "fpga"      6   0      "/dev/io-spi/spi6/fpga"  SPI_MODE_0 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
+QNX_SPIDEV "fpga"      6   0      "/dev/io-spi/spi6/fpga"  SPI_MODE_0 8    SPI_CS_KERNEL 1*MHZ    7812*KHZ
 QNX_SPIDEV "mcp2518fd" 6   1      "/dev/io-spi/spi6/can"   SPI_MODE_0 8    SPI_CS_KERNEL 1*MHZ    10*MHZ
 
 # IMU1: TDK ICM-40609-D on SPI0 CE0 (InvenSense v3 driver).
@@ -74,8 +76,9 @@ COMPASS HMC5843  I2C:ALL_EXTERNAL:0x1E   true  ROTATION_ROLL_180
 
 # ADC: TI ADS1115 on I2C6, ADDR to GND, so 0x48, read through
 # AP_ADC_ADS1115 at its +-4.096 V range, as on the Linux boards with one.
-# Its ArduPilot pins 2 to 5 are AIN0 to AIN3, each against GND
-# (pins 0 and 1 are differential inputs, not wired for that here):
+# Its ArduPilot pins 2 to 5 are AIN0 to AIN3, each against GND, as the
+# shared ADS1115 driver numbers them (pins 0 and 1 are its differential
+# inputs, not wired for that here):
 #   pin 2  AIN0  POWER port voltage pin, through 1k, no divider
 #   pin 3  AIN1  POWER port current pin, through 1k, no divider
 #   pin 4  AIN2  +5V board rail, 10k/10k divider: times 2
@@ -87,8 +90,43 @@ define ADS1115_I2C_ADDR 0x48
 # battery monitor on the POWER port, which has the Cube's analog pinout:
 # analog voltage and current, with the Cube's default power module
 # scaling (BATT_VOLT_MULT, BATT_AMP_PERVLT)
+# board 5 V rail and servo rail, both through 10k/10k dividers, for
+# board_voltage() and servorail_voltage() (SYS_STATUS/POWER_STATUS, the
+# POWR log, the BRD_VBUS_MIN and BRD_VSERVO_MIN arming checks)
+define HAL_HAVE_BOARD_VOLTAGE 1
+define HAL_HAVE_SERVO_VOLTAGE 1
+define HAL_QNX_ADS1115_BOARD_VOLTAGE_PIN 4
+define HAL_QNX_ADS1115_BOARD_VOLTAGE_SCALE 2.0f
+define HAL_QNX_ADS1115_SERVORAIL_PIN 5
+define HAL_QNX_ADS1115_SERVORAIL_SCALE 2.0f
+
 define HAL_BATT_MONITOR_DEFAULT 4
 define HAL_BATT_VOLT_PIN 2
 define HAL_BATT_CURR_PIN 3
 define HAL_BATT_VOLT_SCALE 10.1
 define HAL_BATT_CURR_SCALE 17.0
+
+# the FPGA (protocol 2.0 of the IcePilot gateware), like the RC
+# coprocessors of other boards: libraries/AP_HAL_QNX/IcePilotFPGA.h.
+# RCOutput: 16 PWM outputs at 50 Hz (SERVO1 to SERVO16).  RCInput: PPM
+# on the RC input pin, decoded by the FPGA, next to serial receivers.
+define HAL_QNX_ICEPILOT_FPGA_ENABLED 1
+
+# safety switch and LED, as on a Cube: safety on at start
+# (BRD_SAFETY_DEFLT 1), a 1 s press toggles it as BRD_SAFETYOPTION allows,
+# and the LED blinks while it is on
+define HAL_HAVE_SAFETY_SWITCH 1
+define BOARD_SAFETY_ENABLE_DEFAULT 1
+
+# buzzer, through the FPGA, for ToneAlarm
+define AP_NOTIFY_TONEALARM_ENABLED 1
+
+# RGB LED, on/off per colour through the FPGA, as GPIO pins 71 to 73
+# (GPIO_IcePilot.h) for DiscreteRGBLed, which NTF_LED_TYPES enables by
+# default here, with the usual I2C LEDs
+define AP_NOTIFY_DISCRETE_RGB_ENABLED 1
+define DISCRETE_RGB_RED_PIN 71
+define DISCRETE_RGB_GREEN_PIN 72
+define DISCRETE_RGB_BLUE_PIN 73
+define DISCRETE_RGB_POLARITY true
+define DEFAULT_NTF_LED_TYPES (Notify_LED_Board | Notify_LED_DiscreteRGB | I2C_LEDS)

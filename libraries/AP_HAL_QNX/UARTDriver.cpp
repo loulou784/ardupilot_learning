@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/iomsg.h>
+#include <sys/neutrino.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -20,6 +22,7 @@
 #include <AP_HAL/AP_HAL.h>
 
 #include "ConsoleDevice.h"
+#include "Scheduler.h"
 #include "TCPServerDevice.h"
 #include "UARTDevice.h"
 #include "UDPDevice.h"
@@ -319,6 +322,11 @@ size_t UARTDriver::_write(const uint8_t *buffer, size_t size)
 
     size_t ret = _writebuf.write(buffer, size);
     _write_mutex.give();
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    if (ret > 0) {
+        Scheduler::from(hal.scheduler)->wake_uart_thread();
+    }
+#endif
     return ret;
 }
 
@@ -432,6 +440,12 @@ void UARTDriver::_timer_tick(void)
     while (num_send != 0 && _write_pending_bytes()) {
         num_send--;
     }
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    // a full device (eg. a serial port's output buffer) takes the rest
+    // soon; one that takes nothing (eg. nobody listening) waits for the
+    // next 100 Hz pass
+    _tx_retry = num_send != 10 && _writebuf.available() > 0;
+#endif
 
     // try to fill the read buffer
     int ret;
@@ -457,6 +471,34 @@ void UARTDriver::_timer_tick(void)
 
     _in_timer = false;
 }
+
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+bool UARTDriver::_arm_input_event(const struct sigevent &ev)
+{
+    if (!_initialised || !_connected || !_device) {
+        return false;
+    }
+    const int fd = _device->notify_fd();
+    if (fd < 0) {
+        return false;
+    }
+    if (fd != _event_fd) {
+        if (_event_ok) {
+            MsgUnregisterEvent(&_event);
+        }
+        // QNX 8 servers only deliver events registered with them
+        _event = ev;
+        _event_ok = MsgRegisterEvent(&_event, fd) == 0;
+        _event_fd = fd;
+    }
+    if (!_event_ok) {
+        return false;
+    }
+    // one-shot: armed until input arrives, then rearmed after the next pass
+    const int ret = ionotify(fd, _NOTIFY_ACTION_POLLARM, _NOTIFY_COND_INPUT, &_event);
+    return ret != -1 && (ret & _NOTIFY_COND_INPUT);
+}
+#endif
 
 void UARTDriver::configure_parity(uint8_t v) {
     UARTDriver::parity = v;

@@ -101,15 +101,24 @@ bool PulseTimer::disarm()
     return timer_settime(_timer, 0, &expiry, nullptr) == 0;
 }
 
-bool PulseTimer::wakeup()
+bool PulseTimer::wakeup(int value)
 {
     if (_coid == -1) {
         return false;
     }
-    return MsgSendPulse(_coid, -1, PULSE_CODE_WAKEUP, 0) == 0;
+    return MsgSendPulse(_coid, -1, PULSE_CODE_WAKEUP, value) == 0;
 }
 
-PulseTimer::Pulse PulseTimer::wait()
+bool PulseTimer::wakeup_event(struct sigevent &ev, int value) const
+{
+    if (_coid == -1) {
+        return false;
+    }
+    SIGEV_PULSE_INIT(&ev, _coid, SIGEV_PULSE_PRIO_INHERIT, PULSE_CODE_WAKEUP, value);
+    return true;
+}
+
+PulseTimer::Pulse PulseTimer::wait(int *value)
 {
     if (_chid == -1) {
         errno = EBADF;
@@ -121,5 +130,11 @@ PulseTimer::Pulse PulseTimer::wait()
             return Pulse::ERROR;
         }
     }
-    return pulse.code == PULSE_CODE_WAKEUP ? Pulse::WAKEUP : Pulse::TIMER;
+    if (pulse.code == PULSE_CODE_WAKEUP) {
+        if (value != nullptr) {
+            *value = pulse.value.sival_int;
+        }
+        return Pulse::WAKEUP;
+    }
+    return Pulse::TIMER;
 }

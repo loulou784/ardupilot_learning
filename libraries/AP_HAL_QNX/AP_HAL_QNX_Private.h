@@ -7,6 +7,8 @@
 #include "AnalogIn.h"
 #include "AnalogIn_ADS1115.h"
 #include "GPIO.h"
+#include "GPIO_IcePilot.h"
+#include "IcePilotFPGA.h"
 #include "I2CDevice.h"
 #include "OpticalFlow.h"
 #include "RCInput.h"

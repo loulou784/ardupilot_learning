@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <time.h>
 
+struct sigevent;
+
 #include "AP_HAL_QNX.h"
 
 // QNX optimization: sleep with high-resolution timers rather than on the
@@ -59,11 +61,18 @@ public:
     // cancel the timer; a pulse already sent stays queued
     bool disarm();
 
-    // from another thread: end the current or next wait() with WAKEUP
-    bool wakeup();
+    // from another thread: end the current or next wait() with WAKEUP,
+    // and value in wait()'s value
+    bool wakeup(int value = 0);
 
-    // wait for the next pulse, the timer's or a wakeup
-    Pulse wait();
+    // an event that wakes wait() with WAKEUP and value when a server,
+    // eg. through ionotify(), delivers it; QNX 8 servers only deliver
+    // events registered with them (MsgRegisterEvent())
+    bool wakeup_event(struct sigevent &ev, int value) const;
+
+    // wait for the next pulse, the timer's or a wakeup; for a wakeup,
+    // value (if given) gets its value
+    Pulse wait(int *value = nullptr);
 
 private:
     bool _arm(uint64_t ns, int flags);

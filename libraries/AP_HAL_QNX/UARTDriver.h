@@ -3,6 +3,8 @@
 #include <AP_HAL/utility/OwnPtr.h>
 #include <AP_HAL/utility/RingBuffer.h>
 
+#include <sys/siginfo.h>
+
 #include "AP_HAL_QNX.h"
 #include "SerialDevice.h"
 #include "Semaphores.h"
@@ -19,6 +21,27 @@
 // fits in one Ethernet or Wi-Fi frame (1500 bytes), with room for tunnels
 #ifndef AP_HAL_QNX_UDP_MAX_DATAGRAM
 #define AP_HAL_QNX_UDP_MAX_DATAGRAM 1400
+#endif
+
+/*
+  QNX optimization: the UART thread wakes when there is something to do,
+  as on ChibiOS, as well as on its 100 Hz pass: when bytes are written,
+  and, through ionotify(), when a UDP socket or serial port has input.
+  Wakeups are at least AP_HAL_QNX_UART_MIN_GAP_US apart, so that the
+  messages written in one burst go out together. Linux passes at 100 Hz
+  only, so a byte waits up to 10 ms each way. 0 builds the Linux behaviour
+ */
+#ifndef AP_HAL_QNX_UART_EVENTS_ENABLED
+#define AP_HAL_QNX_UART_EVENTS_ENABLED 1
+#endif
+
+#ifndef AP_HAL_QNX_UART_MIN_GAP_US
+#define AP_HAL_QNX_UART_MIN_GAP_US 200
+#endif
+
+// with bytes left to send after a pass that sent some, pass again this soon
+#ifndef AP_HAL_QNX_UART_TX_RETRY_US
+#define AP_HAL_QNX_UART_TX_RETRY_US 1000
 #endif
 
 namespace QNX {
@@ -40,6 +63,18 @@ public:
 
     bool _write_pending_bytes(void);
     virtual void _timer_tick(void) override;
+
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    /*
+      for the UART thread: arm ev, a pulse to that thread, for the next
+      input on the device; true if input is already waiting, so the
+      thread should pass again soon
+     */
+    bool _arm_input_event(const struct sigevent &ev);
+
+    // true if the last pass sent bytes and left some to send
+    bool _tx_retry_soon() const { return _tx_retry; }
+#endif
 
     virtual enum flow_control get_flow_control(void) override
     {
@@ -82,6 +117,13 @@ private:
     char *_flag;
     bool _connected; // true if a client has connected
     bool _packetise; // true if writes should try to be on mavlink boundaries
+
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    bool _tx_retry;
+    int _event_fd = -1;     // the descriptor _event is registered with
+    bool _event_ok;         // registering it worked
+    struct sigevent _event;
+#endif
 
     void _allocate_buffers(uint16_t rxS, uint16_t txS);
     void _deallocate_buffers();

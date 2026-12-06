@@ -253,3 +253,23 @@ bool Util::parse_cpu_set(const char *str, uint32_t *cpu_set) const
 
     return true;
 }
+
+#if HAL_QNX_ICEPILOT_FPGA_ENABLED
+#include "RCOutput.h"
+
+AP_HAL::Util::safety_state QNX::Util::safety_switch_state(void)
+{
+    return RCOutput::from(hal.rcout)->safety_switch_state();
+}
+
+bool QNX::Util::toneAlarm_init(uint8_t types)
+{
+    return IcePilotFPGA::get()->init();
+}
+
+void QNX::Util::toneAlarm_set_buzzer_tone(float frequency, float volume, uint32_t duration_ms)
+{
+    // ToneAlarm's MML player times the notes, and sets 0 to stop one
+    IcePilotFPGA::get()->set_buzzer_hz(volume > 0 ? frequency : 0);
+}
+#endif // HAL_QNX_ICEPILOT_FPGA_ENABLED

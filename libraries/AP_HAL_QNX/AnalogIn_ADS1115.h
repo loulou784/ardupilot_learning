@@ -9,6 +9,16 @@
 
 #define ADS1115_ADC_MAX_CHANNELS 6
 
+// optional: ADS1115 pins (2 to 5 are AIN0 to AIN3 against GND) that read
+// the board's 5 V rail and the servo rail, each with the scale of its
+// divider.  Without them board_voltage() is 5 V and servorail_voltage() 0
+#ifndef HAL_QNX_ADS1115_BOARD_VOLTAGE_SCALE
+#define HAL_QNX_ADS1115_BOARD_VOLTAGE_SCALE 1.0f
+#endif
+#ifndef HAL_QNX_ADS1115_SERVORAIL_SCALE
+#define HAL_QNX_ADS1115_SERVORAIL_SCALE 1.0f
+#endif
+
 namespace QNX {
 
 class AnalogSource_ADS1115: public AP_HAL::AnalogSource {
@@ -33,8 +43,8 @@ public:
     void init() override;
     AP_HAL::AnalogSource *channel(int16_t n) override;
 
-    /* Board voltage is not available */
-    float board_voltage() override { return 5.0f; }
+    float board_voltage() override;
+    float servorail_voltage() override;
 
 private:
     uint8_t _channels_number;
@@ -44,6 +54,8 @@ private:
     AnalogSource_ADS1115 *_channels[ADS1115_ADC_MAX_CHANNELS];
     uint32_t _last_update_timestamp;
     HAL_Semaphore _semaphore;
+    AnalogSource_ADS1115 *_board_voltage_source = nullptr;
+    AnalogSource_ADS1115 *_servorail_source = nullptr;
 };
 
 } // namespace QNX

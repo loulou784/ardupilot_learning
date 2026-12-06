@@ -52,7 +52,10 @@ static AnalogIn_ADS1115 analogIn;
 static AnalogIn analogIn;
 #endif
 static Storage storageDriver;
-#if HAL_QNX_GPIO_RPI_ENABLED
+#if HAL_QNX_ICEPILOT_FPGA_ENABLED && HAL_QNX_GPIO_RPI_ENABLED
+// the Raspberry Pi's pins, and the FPGA's LEDs and safety button
+static GPIO_IcePilot gpioDriver;
+#elif HAL_QNX_GPIO_RPI_ENABLED
 static GPIO_RPI gpioDriver;
 #else
 static GPIO gpioDriver;

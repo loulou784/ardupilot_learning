@@ -23,4 +23,10 @@ public:
 
     /* Depends on lower level to implement, most devices are fine with defaults */
     virtual void set_parity(int v) { }
+
+    /*
+      QNX: the descriptor that ionotify() can watch for input, or -1 if
+      the device is only polled
+     */
+    virtual int notify_fd() const { return -1; }
 };

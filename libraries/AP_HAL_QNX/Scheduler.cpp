@@ -454,6 +454,115 @@ bool Scheduler::SchedulerThread::_run()
     return PeriodicThread::_run();
 }
 
+void Scheduler::wake_uart_thread()
+{
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+    _uart_thread.wake_tx();
+#endif
+}
+
+#if AP_HAL_QNX_UART_EVENTS_ENABLED
+namespace {
+// wakeup values of the UART thread's pulses
+constexpr int UART_WAKE_TX = 1;     // bytes were written
+constexpr int UART_WAKE_RX = 2;     // a device has input (ionotify)
+constexpr int UART_WAKE_STOP = 3;
+}
+
+void Scheduler::UARTThread::wake_tx()
+{
+    if (!__atomic_load_n(&_open, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    // one pulse until the thread's next pass, however many writes
+    if (!__atomic_exchange_n(&_tx_wake_pending, true, __ATOMIC_ACQ_REL)) {
+        _timer.wakeup(UART_WAKE_TX);
+    }
+}
+
+bool Scheduler::UARTThread::stop()
+{
+    const bool ret = SchedulerThread::stop();
+    if (__atomic_load_n(&_open, __ATOMIC_ACQUIRE)) {
+        _timer.wakeup(UART_WAKE_STOP);
+    }
+    return ret;
+}
+
+bool Scheduler::UARTThread::_run()
+{
+    struct sigevent rx_event;
+    if (!_timer.open() || !_timer.wakeup_event(rx_event, UART_WAKE_RX)) {
+        // the Linux way: a pass every 10 ms
+        return SchedulerThread::_run();
+    }
+    __atomic_store_n(&_open, true, __ATOMIC_RELEASE);
+    _sched._wait_all_threads();
+
+    const uint64_t period_us = _period_usec;
+    uint64_t last_pass_us = 0;
+    uint64_t next_pass_us = AP_HAL::micros64();
+    _timer.arm_after_ns(0);
+
+    while (!_should_exit) {
+        int value = 0;
+        const PulseTimer::Pulse pulse = _timer.wait(&value);
+        const uint64_t now_us = AP_HAL::micros64();
+        if (pulse == PulseTimer::Pulse::ERROR) {
+            Scheduler::from(hal.scheduler)->microsleep(period_us);
+        } else if (pulse == PulseTimer::Pulse::WAKEUP) {
+            if (value == UART_WAKE_STOP) {
+                continue;
+            }
+            // pass soon, but no sooner than MIN_GAP after the last
+            // pass, and for written bytes MIN_GAP from now, so that the
+            // rest of a burst of writes goes out with them
+            uint64_t want_us = last_pass_us + AP_HAL_QNX_UART_MIN_GAP_US;
+            if (value == UART_WAKE_TX) {
+                want_us = MAX(want_us, now_us + AP_HAL_QNX_UART_MIN_GAP_US);
+            }
+            if (want_us >= next_pass_us) {
+                continue;
+            }
+            next_pass_us = want_us;
+            if (want_us > now_us) {
+                _timer.arm_after_ns((want_us - now_us) * 1000ULL);
+                continue;
+            }
+        } else if (now_us + 20 < next_pass_us) {
+            // a timer pulse queued before the timer was rearmed earlier
+            continue;
+        }
+
+        __atomic_store_n(&_tx_wake_pending, false, __ATOMIC_RELEASE);
+        _task();
+        last_pass_us = AP_HAL::micros64();
+
+        bool rx_ready = false;
+        bool tx_retry = false;
+        for (uint8_t i = 0; i < hal.num_serial; i++) {
+            UARTDriver *uart = UARTDriver::from(hal.serial(i));
+            rx_ready |= uart->_arm_input_event(rx_event);
+            tx_retry |= uart->_tx_retry_soon();
+        }
+        uint64_t delay_us = period_us;
+        if (rx_ready) {
+            delay_us = AP_HAL_QNX_UART_MIN_GAP_US;
+        } else if (tx_retry) {
+            delay_us = AP_HAL_QNX_UART_TX_RETRY_US;
+        }
+        next_pass_us = last_pass_us + delay_us;
+        _timer.arm_after_ns(delay_us * 1000ULL);
+    }
+
+    __atomic_store_n(&_open, false, __ATOMIC_RELEASE);
+    _timer.close();
+    _started = false;
+    _should_exit = false;
+    return true;
+}
+#endif  // AP_HAL_QNX_UART_EVENTS_ENABLED
+
 void Scheduler::teardown()
 {
     _timer_thread.stop();
